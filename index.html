@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>3D Model in AR</title>
+<style>
+:root{--bg:#0a1628;--fg:#fff;--ac:#3b82f6}
+*{box-sizing:border-box}html,body{margin:0;height:100%;background:var(--bg);color:var(--fg);font-family:system-ui,sans-serif;overflow:hidden}
+#view,#ar{position:fixed;inset:0}#ar{display:none;touch-action:none}
+header{position:fixed;top:0;left:0;right:0;padding:calc(env(safe-area-inset-top) + 12px) 16px 12px;z-index:5;pointer-events:none}
+h1{margin:0;font-size:1.1rem}#dims{opacity:.7;font-size:.85rem;margin-top:2px}
+.bar{position:fixed;left:0;right:0;bottom:0;padding:16px 16px calc(env(safe-area-inset-bottom) + 16px);display:flex;gap:10px;justify-content:center;z-index:6}
+button{background:var(--ac);color:#fff;border:0;border-radius:14px;padding:14px 22px;font-size:1rem;font-weight:600}
+button.alt{background:#1e293b}
+#status{position:fixed;top:calc(env(safe-area-inset-top) + 56px);left:50%;transform:translateX(-50%);z-index:7;background:#0009;padding:8px 16px;border-radius:20px;display:none;font-size:.9rem}
+#msg{position:fixed;inset:0;display:none;place-items:center;text-align:center;padding:24px;z-index:9;background:var(--bg)}
+</style>
+<script type="importmap">{"imports":{
+"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+"three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/",
+"mindar-image-three":"https://cdn.jsdelivr.net/npm/mind-ar@1.2.5/dist/mindar-image-three.prod.js"}}</script>
+</head><body>
+<header><h1 id="title">My 3D Model</h1><div id="dims"></div></header>
+<div id="view"></div><div id="ar"></div>
+<div id="status">Searching for marker…</div>
+<div id="msg"><p id="msgtxt"></p></div>
+<div class="bar"><button id="arBtn">View in Augmented Reality</button><button id="backBtn" class="alt" style="display:none">Back to 3D view</button></div>
+<script type="module">
+import * as THREE from 'three';
+import {STLLoader} from 'three/addons/loaders/STLLoader.js';
+import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
+
+// ---- CONFIG: edit these ----
+const CFG = {
+  file: 'model.stl',        // your STL, same folder
+  name: 'My 3D Model',
+  unit: 'mm',               // unit the STL was designed in: mm | cm | in | m
+  color: 0x3b82f6,
+  arSize: 0.8,              // largest model dimension in AR, as fraction of marker width
+  lift: 0.0,                // extra height above marker (marker-width units)
+  mind: 'targets.mind'
+};
+const MM = {mm:1, cm:10, in:25.4, m:1000};
+const $ = id => document.getElementById(id);
+const fail = t => { $('msgtxt').textContent = t; $('msg').style.display = 'grid'; };
+$('title').textContent = CFG.name;
+
+// Load once. Model is kept in its native Z-up frame, centred on X/Y, bottom at z=0.
+let geo, size;
+try {
+  geo = await new Promise((ok, no) => new STLLoader().load(CFG.file, ok, undefined, no));
+  geo.computeBoundingBox();
+  const b = geo.boundingBox, c = b.getCenter(new THREE.Vector3());
+  geo.translate(-c.x, -c.y, -b.min.z);
+  geo.computeVertexNormals(); geo.computeBoundingBox();
+  size = geo.boundingBox.getSize(new THREE.Vector3());
+  if (!isFinite(size.x + size.y + size.z) || size.length() === 0) throw 0;
+} catch { fail('Could not load ' + CFG.file + '. Check the file is in the repository.'); throw 0; }
+const f = MM[CFG.unit];
+$('dims').textContent = `W ${(size.x/f).toFixed(1)} × D ${(size.y/f).toFixed(1)} × H ${(size.z/f).toFixed(1)} ${CFG.unit}`;
+const mat = () => new THREE.MeshStandardMaterial({color: CFG.color, roughness: .5, metalness: .1});
+const lights = s => { s.add(new THREE.HemisphereLight(0xffffff, 0x334455, 1.6)); const d = new THREE.DirectionalLight(0xffffff, 2); d.position.set(1, -1, 2); s.add(d); };
+
+// ---- Normal 3D viewer ----
+const el = $('view'), R = new THREE.WebGLRenderer({antialias: true});
+R.setPixelRatio(Math.min(devicePixelRatio, 2)); el.appendChild(R.domElement);
+const S = new THREE.Scene(); lights(S);
+const cam = new THREE.PerspectiveCamera(45, 1, .1, 1000);
+const wrap = new THREE.Group(); wrap.rotation.x = -Math.PI / 2; // Z-up -> Y-up
+wrap.add(new THREE.Mesh(geo, mat())); S.add(wrap);
+const L = Math.max(size.x, size.y, size.z);
+cam.position.set(L * 1.6, L * 1.1, L * 1.6);
+const oc = new OrbitControls(cam, R.domElement); oc.target.set(0, size.z / 2, 0); oc.enableDamping = true;
+function resize() { R.setSize(innerWidth, innerHeight); cam.aspect = innerWidth / innerHeight; cam.updateProjectionMatrix(); }
+addEventListener('resize', resize); resize();
+let viewing = true;
+R.setAnimationLoop(() => { if (viewing) { oc.update(); R.render(S, cam); } });
+
+// ---- AR ----
+let mar = null;
+$('arBtn').onclick = async () => {
+  if (!navigator.mediaDevices?.getUserMedia) return fail('This browser does not support camera access. Open the page over HTTPS in Safari or Chrome.');
+  try {
+    const {MindARThree} = await import('mindar-image-three');
+    viewing = false; $('view').style.display = 'none'; $('ar').style.display = 'block';
+    $('arBtn').style.display = 'none'; $('backBtn').style.display = '';
+    mar = new MindARThree({container: $('ar'), imageTargetSrc: CFG.mind, uiScanning: 'yes', uiLoading: 'yes'});
+    const {renderer, scene, camera} = mar; lights(scene);
+    const a = mar.addAnchor(0);
+    const spin = new THREE.Group(), m = new THREE.Mesh(geo, mat());
+    const k = CFG.arSize / L; m.scale.setScalar(k);       // marker width = 1 unit; +Z points out of the marker
+    spin.add(m); spin.position.z = CFG.lift; a.group.add(spin);
+    a.onTargetFound = () => { $('status').style.display = 'none'; };
+    a.onTargetLost = () => { $('status').textContent = 'Searching for marker…'; $('status').style.display = 'block'; };
+    $('status').style.display = 'block';
+    let x0 = null, y0 = 0;                                 // one-finger drag spins the model about its vertical axis
+    const e = $('ar');
+    e.onpointerdown = ev => { x0 = ev.clientX; y0 = ev.clientY; };
+    e.onpointermove = ev => { if (x0 === null) return; spin.rotation.z += (ev.clientX - x0) * .012; spin.rotation.x = Math.max(-1, Math.min(1, spin.rotation.x + (ev.clientY - y0) * .006)); x0 = ev.clientX; y0 = ev.clientY; };
+    e.onpointerup = e.onpointercancel = () => x0 = null;
+    await mar.start();
+    renderer.setAnimationLoop(() => renderer.render(scene, camera));
+  } catch (err) {
+    console.error(err); await stopAR();
+    fail(err?.name === 'NotAllowedError' ? 'Camera permission was denied. Allow camera access and reload.' : 'AR could not start. Check that targets.mind exists and the page is served over HTTPS.');
+  }
+};
+async function stopAR() {
+  if (mar) { try { mar.renderer.setAnimationLoop(null); await mar.stop(); } catch {} mar = null; }
+  $('ar').innerHTML = ''; $('ar').style.display = 'none'; $('status').style.display = 'none';
+  $('view').style.display = ''; viewing = true;
+  $('arBtn').style.display = ''; $('backBtn').style.display = 'none';
+}
+$('backBtn').onclick = stopAR;
+</script></body></html>
