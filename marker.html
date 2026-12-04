@@ -1,0 +1,34 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Marker generator</title>
+<style>body{font-family:system-ui;max-width:640px;margin:24px auto;padding:0 16px}input{width:100%;padding:10px;font-size:1rem}canvas{width:100%;border:1px solid #ccc;margin-top:12px}button{padding:10px 18px;font-size:1rem;margin-top:8px}</style>
+<script src="https://cdn.jsdelivr.net/npm/qrcode@1.5.3/build/qrcode.min.js"></script></head><body>
+<h2>AR marker generator</h2>
+<p>Enter the public URL of your published site (e.g. https://USERNAME.github.io/REPO/).</p>
+<input id="u" placeholder="https://USERNAME.github.io/REPO/">
+<button id="g">Generate marker</button> <button id="d">Download marker.png</button>
+<canvas id="c" width="1400" height="1400"></canvas>
+<script>
+const c=document.getElementById('c'),x=c.getContext('2d'),N=1400;
+let s=12345;const r=()=>(s=(s*1664525+1013904223)>>>0)/4294967296; // fixed seed: same artwork every time
+function draw(url){
+  s=12345;x.fillStyle='#fff';x.fillRect(0,0,N,N);
+  const Q=700,o=(N-Q)/2;                       // QR block with quiet zone in the centre
+  // tracking graphics: random high-contrast shapes in the outer ring only
+  for(let i=0;i<260;i++){
+    const px=r()*N,py=r()*N;
+    if(px>o-30&&px<o+Q+30&&py>o-30&&py<o+Q+30)continue;
+    x.fillStyle=['#000','#444','#999'][i%3];x.strokeStyle=x.fillStyle;x.lineWidth=4+r()*8;
+    const z=14+r()*60,t=i%4;x.beginPath();
+    if(t==0)x.arc(px,py,z/2,0,7);else if(t==1){x.moveTo(px,py);x.lineTo(px+z,py+z*.3);x.lineTo(px+z*.4,py+z);x.closePath()}
+    else if(t==2){x.moveTo(px,py);x.lineTo(px+z*2,py+(r()-.5)*z*2)}else x.rect(px,py,z,z*.6);
+    t==2?x.stroke():x.fill();
+  }
+  x.lineWidth=28;x.strokeStyle='#000';x.strokeRect(14,14,N-28,N-28);       // thick border
+  x.lineWidth=10;x.strokeRect(70,70,N-140,N-140);
+  x.fillStyle='#fff';x.fillRect(o-40,o-40,Q+80,Q+80);                      // white quiet zone
+  const q=document.createElement('canvas');
+  QRCode.toCanvas(q,url,{errorCorrectionLevel:'H',width:Q,margin:0},e=>{if(e)return alert(e);x.drawImage(q,o,o)});
+}
+g.onclick=()=>{const v=u.value.trim();if(!/^https:\/\//.test(v))return alert('Enter a full https:// URL');draw(v)};
+d.onclick=()=>{const a=document.createElement('a');a.download='marker.png';a.href=c.toDataURL('image/png');a.click()};
+</script></body></html>
